@@ -48,8 +48,8 @@ jobs:
       fail-fast: false
       matrix:
         imagen:
-          - postgres:16.4-alpine
-          - ghcr.io/berriai/litellm:main-v1.55.10
+          - postgres:16.16-alpine3.24
+          - ghcr.io/berriai/litellm:main-v1.83.14-stable
     steps:
       - name: Escanea la imagen
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
