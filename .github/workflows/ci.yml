@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validar:
+    name: Validar compose y scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Valida el compose con la plantilla de variables
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
+      - name: Revisa el YAML
+        run: |
+          pip install --quiet yamllint==1.35.1
+          yamllint -d '{extends: relaxed, rules: {line-length: {max: 160}}}' docker-compose.yml config .github
+      - name: Revisa los scripts
+        run: |
+          bash -n scripts/*.sh
+          shellcheck scripts/*.sh
+
+  trivy-config:
+    name: Trivy (configuracion)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Escanea la configuracion y los secretos
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scanners: misconfig,secret
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+
+  trivy-imagenes:
+    name: Trivy (${{ matrix.imagen }})
+    runs-on: ubuntu-latest
+    needs: validar
+    strategy:
+      fail-fast: false
+      matrix:
+        imagen:
+          - postgres:16.4-alpine
+          - ghcr.io/berriai/litellm:main-v1.55.10
+    steps:
+      - name: Escanea la imagen
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ matrix.imagen }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"

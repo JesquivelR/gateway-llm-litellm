@@ -26,3 +26,13 @@ scripts/consultar-gasto.sh ana
 ```
 
 Con un usuario, la salida incluye el gasto total en USD y, por cada llave, su alias, su gasto y su presupuesto. Sirve para decidir cuándo subir un presupuesto o revocar una llave antes de que llegue al límite.
+
+## Integración continua
+
+El workflow `.github/workflows/ci.yml` corre en cada pull request y en `main`:
+
+- **Validar compose y scripts**: copia `.env.example` a `.env`, ejecuta `docker compose config`, revisa el YAML con yamllint y los scripts con `bash -n` y shellcheck.
+- **Trivy (configuración)**: busca errores de configuración y secretos en el repositorio, y falla con hallazgos HIGH o CRITICAL.
+- **Trivy (imágenes)**: escanea las dos imágenes del compose (Postgres y LiteLLM) y falla con vulnerabilidades HIGH o CRITICAL que ya tengan corrección. Al subir la versión de una imagen en `docker-compose.yml`, hay que actualizar también la lista de la matriz del workflow.
+
+Las acciones están fijadas por SHA de commit.
