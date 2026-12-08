@@ -40,21 +40,61 @@ jobs:
           severity: HIGH,CRITICAL
           exit-code: "1"
 
+  imagenes:
+    name: Lista las imagenes del compose
+    runs-on: ubuntu-latest
+    needs: validar
+    outputs:
+      lista: ${{ steps.lista.outputs.lista }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Extrae las imagenes de docker-compose.yml
+        id: lista
+        run: |
+          cp .env.example .env
+          echo "lista=$(docker compose config --images | sort -u | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
+
+  # Imagenes de terceros: el escaneo informa y no bloquea el pull request,
+  # porque sus vulnerabilidades solo las corrige quien mantiene cada imagen.
+  # Ver "Vulnerabilidades en imagenes de terceros" en el README.
   trivy-imagenes:
     name: Trivy (${{ matrix.imagen }})
     runs-on: ubuntu-latest
-    needs: validar
+    needs: imagenes
+    permissions:
+      contents: read
+      security-events: write
     strategy:
       fail-fast: false
       matrix:
-        imagen:
-          - postgres:16.16-alpine3.24
-          - ghcr.io/berriai/litellm:main-v1.83.14-stable
+        imagen: ${{ fromJSON(needs.imagenes.outputs.lista) }}
     steps:
-      - name: Escanea la imagen
+      - name: Nombre del reporte
+        id: nombre
+        env:
+          IMAGEN: ${{ matrix.imagen }}
+        run: echo "nombre=$(echo "$IMAGEN" | sed 's#[/:@]#-#g')" >> "$GITHUB_OUTPUT"
+      - name: Escanea la imagen y muestra el resumen en el log
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ matrix.imagen }}
           severity: HIGH,CRITICAL
           ignore-unfixed: true
-          exit-code: "1"
+          exit-code: "0"
+      - name: Genera el reporte SARIF
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ matrix.imagen }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          format: sarif
+          output: trivy-${{ steps.nombre.outputs.nombre }}.sarif
+          limit-severities-for-sarif: true
+          skip-setup-trivy: true
+          exit-code: "0"
+      - name: Sube el reporte a la pestana Security
+        if: ${{ !github.event.repository.private }}
+        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        with:
+          sarif_file: trivy-${{ steps.nombre.outputs.nombre }}.sarif
+          category: trivy-${{ steps.nombre.outputs.nombre }}
