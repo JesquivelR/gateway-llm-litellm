@@ -1,0 +1,13 @@
+# Modelos que expone el gateway. Las llaves de los proveedores se leen del entorno.
+model_list:
+  - model_name: gpt-demo
+    litellm_params:
+      model: openai/gpt-4o-mini
+      api_key: os.environ/OPENAI_API_KEY
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/DATABASE_URL
+
+litellm_settings:
+  drop_params: true

@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validar:
+    name: Validar compose y scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Valida el compose con la plantilla de variables
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
+      - name: Revisa el YAML
+        run: |
+          pip install --quiet yamllint==1.35.1
+          yamllint -d '{extends: relaxed, rules: {line-length: {max: 160}}}' docker-compose.yml config .github
+      - name: Revisa los scripts
+        run: |
+          bash -n scripts/*.sh
+          shellcheck scripts/*.sh
+
+  trivy-config:
+    name: Trivy (configuracion)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Escanea la configuracion y los secretos
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scanners: misconfig,secret
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+
+  imagenes:
+    name: Lista las imagenes del compose
+    runs-on: ubuntu-latest
+    needs: validar
+    outputs:
+      lista: ${{ steps.lista.outputs.lista }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Extrae las imagenes de docker-compose.yml
+        id: lista
+        run: |
+          cp .env.example .env
+          echo "lista=$(docker compose config --images | sort -u | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
+
+  # Imagenes de terceros: el escaneo informa y no bloquea el pull request,
+  # porque sus vulnerabilidades solo las corrige quien mantiene cada imagen.
+  # Ver "Vulnerabilidades en imagenes de terceros" en el README.
+  trivy-imagenes:
+    name: Trivy (${{ matrix.imagen }})
+    runs-on: ubuntu-latest
+    needs: imagenes
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        imagen: ${{ fromJSON(needs.imagenes.outputs.lista) }}
+    steps:
+      - name: Nombre del reporte
+        id: nombre
+        env:
+          IMAGEN: ${{ matrix.imagen }}
+        run: echo "nombre=$(echo "$IMAGEN" | sed 's#[/:@]#-#g')" >> "$GITHUB_OUTPUT"
+      - name: Escanea la imagen y muestra el resumen en el log
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ matrix.imagen }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "0"
+      - name: Genera el reporte SARIF
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ matrix.imagen }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          format: sarif
+          output: trivy-${{ steps.nombre.outputs.nombre }}.sarif
+          limit-severities-for-sarif: true
+          skip-setup-trivy: true
+          exit-code: "0"
+      - name: Sube el reporte a la pestana Security
+        if: ${{ !github.event.repository.private }}
+        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        with:
+          sarif_file: trivy-${{ steps.nombre.outputs.nombre }}.sarif
+          category: trivy-${{ steps.nombre.outputs.nombre }}
